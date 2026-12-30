@@ -17,6 +17,7 @@ button{min-height:52px;touch-action:manipulation;font-weight:700}
 .main{background:var(--main);color:var(--on);border-color:var(--main)}
 [hidden]{display:none!important}
 #map{position:fixed;inset:0;z-index:0;background:#2f4a35}
+#cross{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-size:2rem;color:#fff;text-shadow:0 0 4px #000;pointer-events:none;z-index:1}
 .over{position:fixed;left:8px;right:8px;z-index:2;pointer-events:none}.over>*{pointer-events:auto}
 #top{top:calc(8px + env(safe-area-inset-top))}#bottom{bottom:calc(22px + env(safe-area-inset-bottom))}
 .box{background:var(--card);border-radius:14px;padding:6px 10px;margin:6px 0;text-align:center;box-shadow:0 2px 8px #0005}
@@ -32,6 +33,7 @@ table{width:100%;border-collapse:collapse;text-align:center;font-size:.9rem}td,t
 </head>
 <body>
 <div id="map"></div>
+<div id="cross" aria-hidden="true">＋</div>
 <div class="over" id="top">
   <div class="row"><button id="prev" aria-label="前のホール">◀</button><div class="box hole" id="hole"></div><button id="next" aria-label="次のホール">▶</button></div>
   <div class="box"><div class="sub">グリーン中央まで</div><div class="big" id="dist">--</div><div id="fb"></div><p id="msg" role="status"></p><p id="mapMsg" role="status"></p></div>
@@ -47,6 +49,8 @@ table{width:100%;border-collapse:collapse;text-align:center;font-size:.9rem}td,t
 <dialog id="menu">
   <div class="row"><button id="gA">Aグリーン</button><button id="gB">Bグリーン</button></div>
   <div class="row"><input id="course" placeholder="コース名(任意)"><select id="unit"><option value="y">ヤード</option><option value="m">メートル</option></select></div>
+  <div class="row"><button class="main" id="find">この名前・地名でゴルフ場を探す</button></div>
+  <p class="sub" id="findMsg" role="status"></p><div id="found"></div>
   <div class="row"><button id="load">ホール図を読み込む</button></div>
   <div class="row"><button id="setMap">画面中央をグリーン登録</button></div>
   <div class="row"><button id="setHere">今いる場所をグリーン登録</button></div>
@@ -211,7 +215,7 @@ if(window.L){
   map = L.map('map',{minZoom:14, zoomControl:false}).setView([35.6812,139.7671], 16);
   // 国土地理院の航空写真(出典の表示が必要)
   L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',
-    {maxZoom:19, maxNativeZoom:18, attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a> / ホール図 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'})
+    {maxZoom:19, maxNativeZoom:18, attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a> / 検索・ホール図 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'})
     .on('tileerror',()=>mapSay('航空写真を読み込めません。アプリ内のプレビューでは表示できないことがあります。公開ページをSafariで開いて確認してください。'))
     .addTo(map);
   layer = L.layerGroup().addTo(map);
@@ -265,7 +269,7 @@ $('setMap').onclick = () => { if(!map) return; const c=map.getCenter(); register
 $('load').onclick = async () => {
   if(!map) return;
   const c=map.getCenter(), course=data.course.trim();
-  const query=`[out:json][timeout:25];way["golf"~"^(hole|green)$"](around:1500,${c.lat},${c.lng});out tags geom;`;
+  const query=`[out:json][timeout:25];way["golf"~"^(hole|green)$"](around:2000,${c.lat},${c.lng});out tags geom;`;
   mapSay('読み込み中…');
   try{
     const res = await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query));
@@ -292,6 +296,42 @@ $('load').onclick = async () => {
   }catch(e){ mapSay('読み込めませんでした。少し待ってからもう一度お試しください。') }
 };
 render();
+
+// ▼ 名前や地名からゴルフ場を探す
+// ①地名・施設名の場所を調べる → ②ゴルフ場でなければ、周辺15kmのゴルフ場を一覧にする
+const findSay = t => $('findMsg').textContent = t;
+function goCourse(c){
+  if(!map) return;
+  data.course=c.name; $('course').value=c.name; aim=null; save();
+  map.setView([c.lat,c.lon],16); $('found').textContent=''; findSay('');
+  $('menu').close(); clearDist(); draw(false); $('load').click();
+}
+$('find').onclick = async () => {
+  const q=$('course').value.trim();
+  if(!q) return findSay('ゴルフ場の名前か地名を入力してください。');
+  $('find').disabled=true; $('found').textContent=''; findSay('検索中…');
+  try{
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=jp&limit=5&accept-language=ja&q='+encodeURIComponent(q));
+    if(!r.ok) throw 0;
+    const places = await r.json();
+    if(!places.length) return findSay('見つかりませんでした。町の名前など、短い言葉でお試しください。');
+    let list = places.filter(x=>x.type==='golf_course').map(x=>({name:x.name, lat:+x.lat, lon:+x.lon}));
+    if(!list.length){
+      const o=places[0];
+      const query=`[out:json][timeout:25];nwr["leisure"="golf_course"]["name"](around:15000,${o.lat},${o.lon});out tags center;`;
+      const res = await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query));
+      if(!res.ok) throw 0;
+      list = (await res.json()).elements.map(e=>({name:e.tags.name, lat:e.center?e.center.lat:e.lat, lon:e.center?e.center.lon:e.lon}));
+    }
+    if(!list.length) return findSay('周辺にゴルフ場のデータが見つかりませんでした。');
+    findSay('行くゴルフ場を押してください。');
+    list.slice(0,20).forEach(c=>{
+      const b=document.createElement('button'); b.textContent=c.name; b.style.cssText='display:block;width:100%;margin:4px 0';
+      b.onclick=()=>goCourse(c); $('found').appendChild(b);
+    });
+  }catch(e){ findSay('検索できませんでした。少し待ってからもう一度お試しください。') }
+  finally{ $('find').disabled=false }
+};
 
 // ▼ メニューとスコアの画面を開く
 document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => $(b.dataset.open).showModal());
