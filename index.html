@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>マイゴルフノート</title>
+<meta name="claude:search" content="ゴルフのラウンド中に使う個人用アプリ。GPSでグリーンまでの距離と打った飛距離を測り、18ホールの打数とパット数を記録する。大きなボタンのスマホ向け画面。">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f4f6f1;--card:#fff;--text:#1b231e;--sub:#5d685f;--line:#d9dfd6;--main:#1f7a4d;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#131714;--card:#1e241f;--text:#e9eee9;--sub:#a2aea4;--line:#353e37;--main:#5cc48f;--on:#08130d}}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:12px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
+h2{font-size:.95rem;margin:0 0 8px;color:var(--sub)}
+button,input,select{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}
+button{min-height:48px;touch-action:manipulation}
+button.main{background:var(--main);color:var(--on);border-color:var(--main);font-weight:700;width:100%}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:8px 0}.row>*{flex:1;min-width:0}
+.big{font-size:3.4rem;font-weight:800;text-align:center;line-height:1.2}.num{font-size:2rem;font-weight:800;text-align:center}
+.hole{font-size:1.6rem;font-weight:800;text-align:center}.sub{font-size:.8rem;color:var(--sub)}
+[aria-pressed=true]{background:var(--main);color:var(--on);font-weight:700}
+table{width:100%;border-collapse:collapse;text-align:center;font-size:.9rem}td,th{border-bottom:1px solid var(--line);padding:4px}
+#map{height:420px;border-radius:10px;touch-action:none;position:relative;z-index:0}
+.wrap{position:relative}.cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:2rem;color:#fff;text-shadow:0 0 4px #000;pointer-events:none;z-index:1}
+.info{font-weight:700;text-align:center;margin:6px 0}
+</style>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+</head>
+<body>
+<main>
+<div class="row"><button id="prev">◀ 前</button><div class="hole" id="hole"></div><button id="next">次 ▶</button></div>
+
+<section>
+  <h2>コースガイド</h2>
+  <div class="wrap"><div id="map"></div><div class="cross">＋</div></div>
+  <div class="info" id="guide"></div>
+  <div class="row"><button id="here">現在地へ</button><button id="load">ホール図を読み込む</button></div>
+  <div class="row"><button id="setMap">＋の位置をグリーン登録</button></div>
+  <p class="sub">白い丸を指で動かすと、そこまでの距離とグリーンまでの残りが出ます。黄色の円はグリーンから100・150ヤードです。</p>
+  <p class="sub" id="mapMsg" role="status"></p>
+</section>
+
+<section>
+  <h2>グリーンまで</h2>
+  <div class="row"><button id="gA">Aグリーン</button><button id="gB">Bグリーン</button></div>
+  <div class="big" id="dist">--</div>
+  <div class="info" id="fb"></div>
+  <button class="main" id="measure">距離を測る</button>
+  <p class="sub" id="msg" role="status"></p>
+  <details><summary>このグリーンの位置を登録</summary>
+    <div class="row"><button id="setHere">今いる場所を登録</button></div>
+    <div class="row"><input id="coord" placeholder="35.6812, 139.7671"><button id="setText">座標で登録</button></div>
+    <p class="sub">地図アプリでグリーン中央を長押しして出る数字(緯度, 経度)を貼り付けます。</p>
+  </details>
+  <div class="row"><label class="sub" for="course">コース名</label><input id="course" placeholder="コース名(任意)"></div>
+  <div class="row"><label class="sub" for="unit">単位</label><select id="unit"><option value="y">ヤード</option><option value="m">メートル</option></select></div>
+</section>
+
+<section>
+  <h2>飛距離を測る</h2>
+  <button class="main" id="shot"></button>
+  <div class="num" id="shotDist">--</div>
+</section>
+
+<section>
+  <h2>スコア</h2>
+  <div class="row"><span>パー</span><button data-k="par" data-d="-1">−</button><div class="num" id="par"></div><button data-k="par" data-d="1">＋</button></div>
+  <div class="row"><span>打数</span><button data-k="s" data-d="-1">−</button><div class="num" id="s"></div><button data-k="s" data-d="1">＋</button></div>
+  <div class="row"><span>パット</span><button data-k="p" data-d="-1">−</button><div class="num" id="p"></div><button data-k="p" data-d="1">＋</button></div>
+  <p class="sub">打数はパットを含めた合計です。</p>
+</section>
+
+<section>
+  <h2 id="total"></h2>
+  <table><thead><tr><th>H</th><th>パー</th><th>打数</th><th>パット</th></tr></thead><tbody id="card"></tbody></table>
+  <p><button id="reset">新しいラウンドを始める</button></p>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+// ▼ 保存するデータ。greens=登録したグリーン位置、score=18ホール分の記録
+const fresh = () => Array.from({length:18},()=>({par:4,s:0,p:0}));
+let data = {hole:0, green:'A', unit:'y', course:'', greens:{}, score:fresh(), start:null, shot:null};
+try{ Object.assign(data, JSON.parse(localStorage.getItem('mygolf'))||{}) }catch(e){}
+const save = () => { try{localStorage.setItem('mygolf',JSON.stringify(data))}catch(e){} };
+const $ = id => document.getElementById(id);
+const say = t => $('msg').textContent = t;
+
+// ▼ 2地点の距離(メートル)を緯度経度から計算する
+function meters(a,b){
+  const r = Math.PI/180, R = 6371000;
+  const h = Math.sin((b.lat-a.lat)*r/2)**2 + Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin((b.lon-a.lon)*r/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+const show = m => data.unit==='y' ? Math.round(m*1.09361)+' yd' : Math.round(m)+' m';
+const greenKey = () => data.course.trim()+'|'+data.hole+'|'+data.green;
+
+// ▼ 現在地を1回だけ取る(押した時だけGPSを使うので電池にやさしい)
+function locate(done){
+  if(!navigator.geolocation) return say('この端末では位置情報が使えません。');
+  say('現在地を取得中…');
+  navigator.geolocation.getCurrentPosition(
+    p => { say('GPSの誤差: 約'+show(p.coords.accuracy)); done({lat:p.coords.latitude, lon:p.coords.longitude}) },
+    () => say('位置情報が取れません。公開したページをSafariで開き、位置情報を「許可」してください。'),
+    {enableHighAccuracy:true, timeout:15000, maximumAge:0});
+}
+
+// ▼ 画面を描き直す
+function render(){
+  const h = data.score[data.hole];
+  $('hole').textContent = (data.hole+1)+'番';
+  ['A','B'].forEach(g => $('g'+g).setAttribute('aria-pressed', data.green===g));
+  ['par','s','p'].forEach(k => $(k).textContent = h[k]);
+  $('shot').textContent = data.start ? '② ボールの場所で押す' : '① 打つ場所で押す';
+  $('shotDist').textContent = data.shot==null ? '--' : show(data.shot);
+  $('unit').value = data.unit;
+  const played = data.score.filter(x=>x.s>0);
+  const sum = k => played.reduce((t,x)=>t+x[k],0);
+  const diff = sum('s')-sum('par');
+  $('total').textContent = played.length ? `合計 ${sum('s')}打 (${diff>0?'+':''}${diff}) / パット ${sum('p')} / ${played.length}ホール` : '合計はまだありません';
+  draw(false);
+  $('card').innerHTML = data.score.map((x,i)=>`<tr><td>${i+1}</td><td>${x.par}</td><td>${x.s||'-'}</td><td>${x.s?x.p:'-'}</td></tr>`).join('');
+}
+const update = () => { save(); render() };
+const clearDist = () => { $('dist').textContent='--'; $('fb').textContent=''; say('') };
+
+// ▼ ホール移動。18番の次は1番(INスタートでも使いやすい)
+$('prev').onclick = () => { data.hole=(data.hole+17)%18; clearDist(); update() };
+$('next').onclick = () => { data.hole=(data.hole+1)%18; clearDist(); update() };
+['A','B'].forEach(g => $('g'+g).onclick = () => { data.green=g; clearDist(); update() });
+$('course').value = data.course;
+$('course').oninput = e => { data.course=e.target.value; clearDist(); save(); draw(false) };
+$('unit').onchange = e => { data.unit=e.target.value; clearDist(); update() };
+
+$('measure').onclick = () => {
+  const key = greenKey(), g = data.greens[key];
+  if(!g) return say('先に「このグリーンの位置を登録」をしてください。');
+  $('dist').textContent='…';
+  locate(here => {
+    pos = here;
+    if(key!==greenKey()) return;
+    $('dist').textContent = show(meters(here,g));
+    // グリーンの形がわかる場合は、一番近い縁=手前、一番遠い縁=奥
+    if(g.poly){ const d=g.poly.map(q=>meters(here,q)); $('fb').textContent='手前 '+show(Math.min(...d))+' / 奥 '+show(Math.max(...d)) }
+    draw(false);
+  });
+};
+function register(key,pos){ data.greens[key]=pos; save(); clearDist(); say('登録しました。'); draw(true) }
+$('setHere').onclick = () => { const key=greenKey(); locate(here => register(key,here)) };
+$('setText').onclick = () => {
+  const n = $('coord').value.split(/[,、\s]+/).filter(Boolean).map(Number);
+  if(n.length!==2 || !(Math.abs(n[0])<=90) || !(Math.abs(n[1])<=180)) return say('「35.6812, 139.7671」の形で入力してください。');
+  register(greenKey(), {lat:n[0], lon:n[1]}); $('coord').value='';
+};
+$('shot').onclick = () => locate(here => {
+  if(data.start){ data.shot=meters(data.start,here); data.start=null }
+  else { data.start=here; data.shot=null }
+  update();
+});
+
+// ▼ スコアの＋−
+document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
+  const h=data.score[data.hole], k=b.dataset.k;
+  h[k] = Math.min(k==='par'?6:20, Math.max(k==='par'?3:0, h[k]+Number(b.dataset.d)));
+  update();
+});
+
+// ▼ 消去は2回押しで実行(押し間違い防止)。グリーンの登録は残る
+let armed;
+$('reset').onclick = e => {
+  if(!armed){ e.target.textContent='もう一度押すとスコアを消去します'; armed=setTimeout(()=>{armed=0;e.target.textContent='新しいラウンドを始める'},4000); return }
+  clearTimeout(armed); armed=0; e.target.textContent='新しいラウンドを始める';
+  Object.assign(data,{score:fresh(), hole:0, start:null, shot:null}); clearDist(); update();
+};
+
+// ===== コースガイド =====
+let map, layer, pos=null, shown='';
+data.tees = data.tees || {};
+const mapSay = t => $('mapMsg').textContent = t;
+const LL = q => [q.lat,q.lon];
+if(window.L){
+  map = L.map('map',{minZoom:14}).setView([35.6812,139.7671], 16);
+  // 国土地理院の航空写真(出典の表示が必要)
+  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',
+    {maxZoom:19, maxNativeZoom:18, attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a> / ホール図 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'})
+    .on('tileerror',()=>mapSay('航空写真を読み込めません。アプリ内のプレビューでは表示できないことがあります。公開ページをSafariで開いて確認してください。'))
+    .addTo(map);
+  layer = L.layerGroup().addTo(map);
+} else mapSay('地図を読み込めませんでした。通信状況を確認してください(距離とスコアは使えます)。');
+
+const dot = (cls,size) => L.divIcon({className:'', iconSize:[size,size], html:`<div style="width:${size}px;height:${size}px;border-radius:50%;box-sizing:border-box;${cls}"></div>`});
+
+// 現在のホールを描く。move=true または ホールが変わった時だけ地図を移動
+function draw(move){
+  if(!map) return;
+  const key=greenKey(), g=data.greens[key], tee=data.tees[data.course.trim()+'|'+data.hole];
+  layer.clearLayers(); $('guide').textContent='';
+  const changed = shown!==key; shown=key;
+  if(pos) L.marker(LL(pos),{icon:dot('background:#2b7bff;border:3px solid #fff',18)}).addTo(layer);
+  if(!g){ $('guide').textContent='このホールのグリーンは未登録です'; return }
+  [100,150].forEach(y=>L.circle(LL(g),{radius:y/1.09361,color:'#ffe14d',weight:2,fill:false,interactive:false}).addTo(layer));
+  if(g.poly) L.polygon(g.poly.map(LL),{color:'#5cf29b'}).addTo(layer);
+  L.marker(LL(g),{icon:dot('background:#e53935;border:3px solid #fff',18)}).addTo(layer);
+  // 起点は、現在地が近ければ現在地、なければティー
+  const from = pos && meters(pos,g)<800 ? pos : tee;
+  if(from){
+    const start = {lat:(from.lat+g.lat)/2, lon:(from.lon+g.lon)/2};
+    const line = L.polyline([LL(from),LL(start),LL(g)],{color:'#fff',weight:2}).addTo(layer);
+    const t = L.marker(LL(start),{draggable:true, icon:dot('border:4px solid #fff;box-shadow:0 0 4px #000',36)}).addTo(layer);
+    const info = () => { const q=t.getLatLng(), m={lat:q.lat,lon:q.lng};
+      line.setLatLngs([LL(from),q,LL(g)]);
+      $('guide').textContent=(from===pos?'現在地':'ティー')+'から '+show(meters(from,m))+' → 残り '+show(meters(m,g)) };
+    t.on('drag',info); info();
+  }
+  if(move||changed) from ? map.fitBounds([LL(from),LL(g)],{padding:[30,30]}) : map.setView(LL(g),18);
+}
+
+$('here').onclick = () => locate(here => { pos=here; if(map) map.setView(LL(here),18); draw(false); mapSay('現在地を表示しました(誤差は下の欄を参照)。') });
+$('setMap').onclick = () => { if(!map) return; const c=map.getCenter(); register(greenKey(),{lat:c.lat,lon:c.lng}); mapSay('＋の位置を登録しました。') };
+
+// OpenStreetMap(有志が作る地図)から、地図の中心まわりのホールとグリーンを取得
+$('load').onclick = async () => {
+  if(!map) return;
+  const c=map.getCenter(), course=data.course.trim();
+  const query=`[out:json][timeout:25];way["golf"~"^(hole|green)$"](around:1500,${c.lat},${c.lng});out tags geom;`;
+  mapSay('読み込み中…');
+  try{
+    const res = await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query));
+    if(!res.ok) throw 0;
+    const list = (await res.json()).elements.map(e=>({tag:e.tags, pts:(e.geometry||[]).filter(Boolean)})).filter(e=>e.pts.length>1);
+    const center = pts => ({lat:pts.reduce((t,q)=>t+q.lat,0)/pts.length, lon:pts.reduce((t,q)=>t+q.lon,0)/pts.length});
+    const greens = list.filter(e=>e.tag.golf==='green');
+    let done=0, skip=0;
+    for(let i=0;i<18;i++){
+      const hs = list.filter(e=>e.tag.golf==='hole' && Number(e.tag.ref)===i+1);
+      // 27ホールなどで同じ番号が複数ある場合は、推測せずに飛ばす
+      if(hs.length!==1){ if(hs.length>1) skip++; continue }
+      const tee=hs[0].pts[0], end=hs[0].pts[hs[0].pts.length-1];
+      data.tees[course+'|'+i]={lat:tee.lat,lon:tee.lon};
+      const near = greens.map(x=>({x,d:meters(end,center(x.pts))})).sort((a,b)=>a.d-b.d)[0];
+      const key = course+'|'+i+'|A';
+      // 自分で登録した位置は上書きしない
+      if(!data.greens[key]) data.greens[key] = near&&near.d<40 ? {...center(near.x.pts), poly:near.x.pts} : {lat:end.lat,lon:end.lon};
+      done++;
+    }
+    save(); draw(true);
+    mapSay(done ? `${done}ホールを読み込みました。`+(skip?`番号が重複する${skip}ホールは飛ばしました。`:'')+'位置が正しいか写真で確認してください。'
+      : 'この周辺のホール図は見つかりませんでした。＋を合わせて登録してください。');
+  }catch(e){ mapSay('読み込めませんでした。少し待ってからもう一度お試しください。') }
+};
+render();
+</script>
+</body>
+</html>
